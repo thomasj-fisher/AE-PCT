@@ -1,7 +1,8 @@
 // FILE: app.js
 // PURPOSE: Main client for the AE-PCT tracker — boots Leaflet, draws the trail
-//   + resupply / road waypoints + airports + weekend pills + expected/actual
-//   position markers, and wires up the table view, mobile drawer, and water layer.
+//   + resupply / road waypoints + airports + daily end-of-day date dots +
+//   weekend pills + expected/actual position markers, and wires up the table
+//   view, mobile drawer, and water layer.
 // SOURCE: Reads window.PCT_TRAIL_SEGMENTS, PCT_WAYPOINTS, PCT_AIRPORTS,
 //   PCT_PROGRESS, PCT_WATER_WAYPOINTS, PCT_WATER_LOADER from data/*.js.
 // CAVEATS:
@@ -144,6 +145,7 @@ function setupMap() {
 
   layers.trail = L.layerGroup().addTo(map);
   layers.covered = L.layerGroup().addTo(map);
+  layers.dayends = L.layerGroup().addTo(map);
   layers.weekends = L.layerGroup().addTo(map);
   layers.waypoints = L.layerGroup().addTo(map);
   layers.water = L.layerGroup();
@@ -205,6 +207,7 @@ const COLOR = {
   airport: '#38bdf8',
   expected: '#a78bfa',
   actual: '#ef4444',
+  dayend: '#cdd5e3',
 };
 
 function drawTrail() {
@@ -381,6 +384,40 @@ function drawAirports() {
     const m = L.marker([ap.lat, ap.lon], { icon });
     m.bindPopup(`<h3>${code} — ${ap.name}</h3><dl class="kv"><dt>From ORD/MDW</dt><dd>${ap.fromORD}</dd></dl>`);
     m.addTo(layers.airports);
+  }
+}
+
+// A small dot at the end of every plan day, carrying the date. Weekend days get
+// the bigger pill from drawWeekends() on top; this layer covers all 130 days so
+// you can read the daily progression when zoomed into a trail section.
+function drawDayEnds() {
+  layers.dayends.clearLayers();
+  const schedule = buildDailySchedule();
+  const last = lastReported();
+  const passedMile = last ? last.mile : -1;
+  for (const r of schedule) {
+    const mile = r.endMile;
+    if (mile == null || mile <= 0 || mile >= BOOK_TRAIL_MILES) continue;
+    const [lat, lon] = posAtBookMile(mile);
+    const isPassed = mile <= passedMile;
+    const dowLabel = DOW_SHORT[r.dow];
+    const dateLabel = r.date.toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+    const dot = L.circleMarker([lat, lon], {
+      radius: 3.5,
+      color: '#4b5468',
+      weight: 1,
+      fillColor: isPassed ? '#7d8499' : COLOR.dayend,
+      fillOpacity: isPassed ? 0.5 : 0.95,
+    });
+    dot.bindTooltip(`Day ${r.day} · ${dowLabel} ${dateLabel}`, { direction: 'top', offset: [0, -2] });
+    dot.bindPopup(`<h3>Day ${r.day} of 130</h3>
+      <dl class="kv">
+        <dt>Date</dt><dd>${r.date.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'long'})}</dd>
+        <dt>Day starts</dt><dd>mi ${r.startMile.toFixed(1)}</dd>
+        <dt>Day ends</dt><dd>mi ${mile.toFixed(1)}</dd>
+        ${r.closestRoad ? `<dt>Next road</dt><dd>${escapeHtml(r.closestRoad.name)} (mi ${r.closestRoad.mile})</dd>` : ''}
+      </dl>`);
+    dot.addTo(layers.dayends);
   }
 }
 
@@ -690,19 +727,21 @@ function render() {
   toggleLayer(layers.trail,     chk('#f-trail'));
   toggleLayer(layers.covered,   chk('#f-progress-line'));
   toggleLayer(layers.waypoints, chk('#f-waypoints'));
+  toggleLayer(layers.dayends,   chk('#f-dayends'));
   toggleLayer(layers.weekends,  chk('#f-weekends'));
   toggleLayer(layers.airports,  chk('#f-airports'));
   toggleLayer(layers.expected,  chk('#f-expected'));
   toggleLayer(layers.actual,    chk('#f-actual'));
 
-  // Water layer: lazy-load on first show; default OFF
-  const wantWater = chk('#f-water', false);
+  // Water layer: lazy-load on first show; default ON
+  const wantWater = chk('#f-water', true);
   toggleLayer(layers.water, wantWater);
   if (wantWater && !waterState.loaded && !waterState.loading) {
     ensureWaterLoaded();
   }
 
   drawCovered();
+  drawDayEnds();
   drawWeekends();
   drawWaypoints();
   drawExpected();
@@ -753,6 +792,7 @@ function wireMobileDrawer() {
     sidebar.classList.contains('open') ? close() : open();
   });
   backdrop.addEventListener('click', close);
+  $('#sidebar-close')?.addEventListener('click', close);
   $('#wp-list')?.addEventListener('click', (e) => {
     if (e.target.closest('li[data-mile]') && sidebar.classList.contains('open')) close();
   });

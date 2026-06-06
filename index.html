@@ -54,6 +54,7 @@
     <div id="sidebar-backdrop" hidden></div>
     <aside id="sidebar">
       <header>
+        <button id="sidebar-close" type="button" aria-label="Close info panel" aria-controls="sidebar">&times;</button>
         <h1>Athena's PCT 2026</h1>
         <p class="sub">13 May → ~20 Sep · 2,655.2 mi · 130-day plan</p>
       </header>
@@ -73,9 +74,10 @@
         <h2>Show on map</h2>
         <label><input type="checkbox" id="f-trail"     checked /> Trail</label>
         <label><input type="checkbox" id="f-waypoints" checked /> Resupply / road access</label>
+        <label><input type="checkbox" id="f-dayends"   checked /> Daily end-of-day positions (date)</label>
         <label><input type="checkbox" id="f-weekends"  checked /> Weekend positions (Sat/Sun)</label>
         <label><input type="checkbox" id="f-airports"  checked /> Airports</label>
-        <label><input type="checkbox" id="f-water" /> Water sources (PCT Water Report)</label>
+        <label><input type="checkbox" id="f-water" checked /> Water sources (PCT Water Report)</label>
         <label><input type="checkbox" id="f-expected"  checked /> Where she should be today</label>
         <label><input type="checkbox" id="f-actual"    checked /> Last reported position</label>
         <label><input type="checkbox" id="f-progress-line" checked /> Progress overlay (covered miles)</label>
@@ -95,6 +97,7 @@
           <li><span class="dot trail"></span> PCT trail</li>
           <li><span class="dot covered"></span> Miles covered</li>
           <li><span class="dot resupply"></span> Resupply / road access</li>
+          <li><span class="dot dayend"></span> Daily end-of-day (date)</li>
           <li><span class="dot weekend"></span> Weekend (Sat / Sun)</li>
           <li><span class="dot water"></span> Water source (last reported)</li>
           <li><span class="dot airport"></span> Airport</li>
