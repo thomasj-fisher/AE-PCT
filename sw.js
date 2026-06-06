@@ -7,7 +7,7 @@
 //   - Bump the CACHE constant on every shell file change. Old caches get pruned
 //     in activate. iOS Safari may need TWO reloads for the new SW to take over.
 
-const CACHE = 'pct-tracker-v4';
+const CACHE = 'pct-tracker-v5';
 
 const APP_SHELL = [
   './',
@@ -18,6 +18,7 @@ const APP_SHELL = [
   './icon.svg',
   './data/trail-data.js',
   './data/waypoints-data.js',
+  './data/book-pace.js',
   './data/water-waypoints.js',
   './data/water-loader.js',
   './data/progress.js',
