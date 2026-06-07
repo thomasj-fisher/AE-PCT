@@ -6,8 +6,9 @@
 // SOURCE: Reads window.PCT_TRAIL_SEGMENTS, PCT_WAYPOINTS, PCT_BOOK_PACE,
 //   PCT_AIRPORTS, PCT_PROGRESS, PCT_WATER_WAYPOINTS, PCT_WATER_LOADER from data/*.js.
 // CAVEATS:
-//   - Position interpolation is proportional between book-mile and GPX cumulative
-//     mile (the two diverge by ~10%); drift up to a couple miles mid-trail.
+//   - Mile → map position is interpolated from the Halfmile mile anchors in
+//     data/water-waypoints.js (keys ARE the Halfmile mile), not proportional GPX
+//     scaling — places waypoints within ~0.1 mi of the trail. See buildMileIndex.
 //   - Plan is rebaselined to Athena's Vincent Gap restart (mile 379.6, 7 Jun
 //     2026) with a 15 Sep 2026 finish, and paced by Yogi's per-segment hours
 //     (data/book-pace.js) so daily mileage flexes with terrain. See PLAN below.
@@ -42,49 +43,80 @@ function haversineMiles(lat1, lon1, lat2, lon2) {
 }
 
 // ---------- trail index ----------
-// Flat array of [lat,lon,cumMiles] for the entire PCT.
+// Flat [lat,lon] list of the whole PCT, used to draw the line, clip the covered
+// overlay, and fit the map bounds.
 let trailPts = [];      // [[lat,lon], ...]
-let cumMiles = [];      // cumMiles[i] = miles from start to trailPts[i]
 let gpxTotalMiles = 0;
-let trailScale = 1;     // gpxTotalMiles / BOOK_TRAIL_MILES → multiply book miles by this to get gpx-position
 
 function buildTrailIndex() {
   trailPts = [];
-  cumMiles = [];
   let total = 0;
   let prev = null;
-
   for (const seg of window.PCT_TRAIL_SEGMENTS) {
     for (const pt of seg.pts) {
       const [lat, lon] = pt;
       if (prev) total += haversineMiles(prev[0], prev[1], lat, lon);
       trailPts.push([lat, lon]);
-      cumMiles.push(total);
       prev = [lat, lon];
     }
   }
   gpxTotalMiles = total;
-  trailScale = gpxTotalMiles / BOOK_TRAIL_MILES;
 }
 
-// Map a "book mile" to lat/lon along the trail using proportional scaling.
+// Index of the drawn-trail point nearest a position — used to clip the covered
+// polyline so it ends exactly under the last-reported marker.
+function nearestTrailIndex(lat, lon) {
+  let best = Infinity, bi = 0;
+  for (let i = 0; i < trailPts.length; i++) {
+    const d = haversineMiles(lat, lon, trailPts[i][0], trailPts[i][1]);
+    if (d < best) { best = d; bi = i; }
+  }
+  return bi;
+}
+
+// ---------- mile → position index ----------
+// Sorted [mile, lat, lon] anchors built from the Halfmile waypoint coordinates
+// in data/water-waypoints.js, whose keys ARE the Halfmile mile ("517" = mi 517,
+// "0517-5" = mi 517.5). PCT_WAYPOINTS use the same Halfmile mile system, so
+// interpolating these anchors places any waypoint at its true on-trail position.
+// This replaces the old proportional GPX scaling, which drifted 10+ mi mid-trail
+// (the decimated GPX is ~2,392 mi vs 2,655 book miles, and the ratio isn't
+// uniform). These anchors sit on the drawn GPX line to within ~0.04 mi.
+let mileIndex = [];     // [[mile, lat, lon], ...] ascending by mile
+
+function buildMileIndex() {
+  const w = window.PCT_WATER_WAYPOINTS || {};
+  mileIndex = [];
+  for (const key of Object.keys(w)) {
+    let mile;
+    if (/^\d+$/.test(key)) mile = +key;
+    else { const m = /^(\d+)-5$/.exec(key); if (!m) continue; mile = +m[1] + 0.5; }
+    const c = w[key];
+    if (c && typeof c.lat === 'number' && typeof c.lon === 'number') {
+      mileIndex.push([mile, c.lat, c.lon]);
+    }
+  }
+  mileIndex.sort((a, b) => a[0] - b[0]);
+}
+
+// Map a book/Halfmile mile to its true lat/lon by interpolating the mile anchors.
+// Snaps to the GPX trail endpoints at the extremes so terminus markers sit on
+// the ends of the drawn line.
 function posAtBookMile(bookMile) {
+  if (!mileIndex.length) return trailPts[0];   // anchors not built yet — safe fallback
   if (bookMile <= 0) return trailPts[0];
   if (bookMile >= BOOK_TRAIL_MILES) return trailPts[trailPts.length - 1];
-  const targetGpxMile = bookMile * trailScale;
-  // binary search
-  let lo = 0, hi = cumMiles.length - 1;
+  const hiIdx = mileIndex.length - 1;
+  if (bookMile <= mileIndex[0][0])     return [mileIndex[0][1], mileIndex[0][2]];
+  if (bookMile >= mileIndex[hiIdx][0]) return [mileIndex[hiIdx][1], mileIndex[hiIdx][2]];
+  let lo = 0, hi = hiIdx;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (cumMiles[mid] < targetGpxMile) lo = mid + 1; else hi = mid;
+    if (mileIndex[mid][0] < bookMile) lo = mid + 1; else hi = mid;
   }
-  // interpolate between lo-1 and lo
-  const i = lo;
-  if (i === 0) return trailPts[0];
-  const t = (targetGpxMile - cumMiles[i-1]) / (cumMiles[i] - cumMiles[i-1] || 1);
-  const [la0, ln0] = trailPts[i-1];
-  const [la1, ln1] = trailPts[i];
-  return [la0 + t * (la1 - la0), ln0 + t * (ln1 - ln0)];
+  const a = mileIndex[lo - 1], b = mileIndex[lo];
+  const t = (bookMile - a[0]) / (b[0] - a[0] || 1);
+  return [a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
 }
 
 // ---------- plan calc (terrain-weighted, rebaselined) ----------
@@ -273,12 +305,11 @@ function drawCovered() {
   const last = lastReported();
   const mile = last ? last.mile : 0;
   if (mile <= 0) return;
-  const targetGpx = mile * trailScale;
-  const covered = [];
-  for (let i = 0; i < trailPts.length; i++) {
-    if (cumMiles[i] <= targetGpx) covered.push(trailPts[i]);
-    else break;
-  }
+  // Clip the trail line at the point nearest her true position, so the covered
+  // overlay ends exactly under the last-reported marker.
+  const [plat, plon] = posAtBookMile(mile);
+  const endIdx = nearestTrailIndex(plat, plon);
+  const covered = trailPts.slice(0, endIdx + 1);
   if (covered.length < 2) return;
   L.polyline(covered, {
     color: COLOR.coveredCasing, weight: 9, opacity: 0.85,
@@ -849,7 +880,8 @@ function wireMobileDrawer() {
 // ---------- init ----------
 function init() {
   buildTrailIndex();
-  console.log(`Trail indexed: ${trailPts.length} points, GPX total ${gpxTotalMiles.toFixed(1)} mi, scale ${trailScale.toFixed(4)} (book = ${BOOK_TRAIL_MILES} mi)`);
+  buildMileIndex();
+  console.log(`Trail indexed: ${trailPts.length} GPX points (${gpxTotalMiles.toFixed(1)} mi), ${mileIndex.length} Halfmile mile anchors`);
   setupMap();
   drawTrail();
   drawAirports();
