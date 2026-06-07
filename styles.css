@@ -138,8 +138,24 @@ body {
   flex-direction: column;
   gap: 14px;
 }
+#sidebar header { position: relative; }
 #sidebar header h1 { margin: 0; font-size: 18px; }
 #sidebar header .sub { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+/* Close button lives in the drawer header — hidden on desktop, shown on mobile. */
+#sidebar-close {
+  display: none;
+  position: absolute;
+  top: -4px; right: -4px;
+  width: 36px; height: 36px;
+  padding: 0;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 22px;
+  line-height: 1;
+}
+#sidebar-close:hover { filter: brightness(1.15); }
 
 section {
   background: var(--panel-2);
@@ -218,6 +234,7 @@ button#export-btn, button#import-btn {
 .dot.trail    { background: var(--trail); }
 .dot.covered  { background: var(--covered); }
 .dot.resupply { width: 12px; height: 12px; border-radius: 50%; background: var(--resupply); }
+.dot.dayend   { width: 8px;  height: 8px;  border-radius: 50%; background: #cdd5e3; border: 1px solid #4b5468; }
 .dot.weekend  { width: 12px; height: 12px; border-radius: 5px; background: var(--expected); }
 .dot.water    { width: 12px; height: 12px; border-radius: 50%; background: var(--airport); border: 1px solid #67e8f9; }
 .dot.airport  { width: 12px; height: 12px; border-radius: 50%; background: var(--airport); }
@@ -250,6 +267,7 @@ footer p { margin: 0; }
   #main { grid-column: 1; grid-row: 1; }
 
   #menu-toggle { display: inline-block; }
+  #sidebar-close { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; }
 
   #sidebar {
     position: fixed;

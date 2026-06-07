@@ -1,13 +1,16 @@
 // FILE: app.js
 // PURPOSE: Main client for the AE-PCT tracker — boots Leaflet, draws the trail
-//   + resupply / road waypoints + airports + weekend pills + expected/actual
-//   position markers, and wires up the table view, mobile drawer, and water layer.
-// SOURCE: Reads window.PCT_TRAIL_SEGMENTS, PCT_WAYPOINTS, PCT_AIRPORTS,
-//   PCT_PROGRESS, PCT_WATER_WAYPOINTS, PCT_WATER_LOADER from data/*.js.
+//   + resupply / road waypoints + airports + daily end-of-day date dots +
+//   weekend pills + expected/actual position markers, and wires up the table
+//   view, mobile drawer, and water layer.
+// SOURCE: Reads window.PCT_TRAIL_SEGMENTS, PCT_WAYPOINTS, PCT_BOOK_PACE,
+//   PCT_AIRPORTS, PCT_PROGRESS, PCT_WATER_WAYPOINTS, PCT_WATER_LOADER from data/*.js.
 // CAVEATS:
 //   - Position interpolation is proportional between book-mile and GPX cumulative
 //     mile (the two diverge by ~10%); drift up to a couple miles mid-trail.
-//   - "Plan day 1" is hard-coded to 2026-05-13 (Athena's start date).
+//   - Plan is rebaselined to Athena's Vincent Gap restart (mile 379.6, 7 Jun
+//     2026) with a 10 Sep 2026 finish, and paced by Yogi's per-segment hours
+//     (data/book-pace.js) so daily mileage flexes with terrain. See PLAN below.
 //   - Service worker discipline lives in sw.js — bump its CACHE constant if you
 //     change any file in the app shell.
 
@@ -84,39 +87,80 @@ function posAtBookMile(bookMile) {
   return [la0 + t * (la1 - la0), ln0 + t * (ln1 - ln0)];
 }
 
-// ---------- plan calc ----------
-function expectedMileForDate(date) {
-  // Linear interpolation of plan-day → mile from PCT_WAYPOINTS (which include Day 1=Cleef).
-  const planStart = parseDate('2026-05-13');
-  const dayNum = dayDiff(date, planStart) + 1;  // Day 1 = 13 May
-  const wps = window.PCT_WAYPOINTS;
-  if (dayNum <= wps[0].day) return { day: dayNum, mile: 0, waypoint: null };
-  if (dayNum >= wps[wps.length-1].day) return { day: dayNum, mile: BOOK_TRAIL_MILES, waypoint: wps[wps.length-1] };
-  for (let i = 1; i < wps.length; i++) {
-    if (dayNum <= wps[i].day) {
-      const a = wps[i-1], b = wps[i];
-      const t = (dayNum - a.day) / (b.day - a.day);
-      const mile = a.mile + t * (b.mile - a.mile);
-      return { day: dayNum, mile, waypoint: b };
+// ---------- plan calc (terrain-weighted, rebaselined) ----------
+// The plan is paced by Yogi's per-segment hiking-HOURS (PCT_BOOK_PACE), not by
+// even mileage. A constant hours/day budget spends fewer miles on hard segments
+// (Sierra, ~2.0 mph) and more on easy ones (Oregon, ~2.5 mph) — so daily mileage
+// flexes with elevation/terrain. Rebaselined to Athena's restart at Vincent Gap.
+const PLAN = (() => {
+  const startDate  = parseDate('2026-06-07');      // Day 1 — leaves Vincent Gap
+  const finishDate = parseDate('2026-09-10');      // target Northern Terminus
+  const startMile  = 379.6;                        // Vincent Gap (book mile)
+  const days = dayDiff(finishDate, startDate) + 1; // inclusive hiking days
+  return { startDate, finishDate, startMile, days };
+})();
+
+const nextWaypointAfter = (mile) =>
+  window.PCT_WAYPOINTS.find(w => w.mile > mile + 0.2) ||
+  window.PCT_WAYPOINTS[window.PCT_WAYPOINTS.length - 1];
+
+// Interpolate cumulative book-hours <-> book-mile along PCT_BOOK_PACE.
+function bookHrsAtMile(mile) {
+  const p = window.PCT_BOOK_PACE;
+  if (mile <= p[0].mile) return p[0].cumHrs;
+  if (mile >= p[p.length-1].mile) return p[p.length-1].cumHrs;
+  for (let i = 1; i < p.length; i++) {
+    if (mile <= p[i].mile) {
+      const a = p[i-1], b = p[i];
+      return a.cumHrs + (mile - a.mile) / (b.mile - a.mile) * (b.cumHrs - a.cumHrs);
     }
   }
-  return { day: dayNum, mile: BOOK_TRAIL_MILES, waypoint: wps[wps.length-1] };
+  return p[p.length-1].cumHrs;
+}
+function mileAtBookHrs(hrs) {
+  const p = window.PCT_BOOK_PACE;
+  if (hrs <= p[0].cumHrs) return p[0].mile;
+  if (hrs >= p[p.length-1].cumHrs) return p[p.length-1].mile;
+  for (let i = 1; i < p.length; i++) {
+    if (hrs <= p[i].cumHrs) {
+      const a = p[i-1], b = p[i];
+      return a.mile + (hrs - a.cumHrs) / (b.cumHrs - a.cumHrs) * (b.mile - a.mile);
+    }
+  }
+  return p[p.length-1].mile;
 }
 
+// Spread the remaining book-hours evenly across the plan days -> daily hour budget.
+const PLAN_START_HRS   = bookHrsAtMile(PLAN.startMile);
+const PLAN_TOTAL_HRS   = window.PCT_BOOK_PACE[window.PCT_BOOK_PACE.length - 1].cumHrs;
+const PLAN_HRS_PER_DAY = (PLAN_TOTAL_HRS - PLAN_START_HRS) / PLAN.days;
+
+// Cumulative book-hours at the END of plan-day N (N>=1).
+const hrsAtPlanDay = (dayNum) => PLAN_START_HRS + dayNum * PLAN_HRS_PER_DAY;
+
+// Where she's expected to be at the END of `date`'s hiking day.
+function expectedMileForDate(date) {
+  const dayNum = dayDiff(date, PLAN.startDate) + 1;  // Day 1 = startDate
+  if (dayNum < 1)         return { day: dayNum, mile: PLAN.startMile,   waypoint: nextWaypointAfter(PLAN.startMile) };
+  if (dayNum >= PLAN.days) return { day: dayNum, mile: BOOK_TRAIL_MILES, waypoint: nextWaypointAfter(BOOK_TRAIL_MILES) };
+  const mile = mileAtBookHrs(hrsAtPlanDay(dayNum));
+  return { day: dayNum, mile, waypoint: nextWaypointAfter(mile) };
+}
+
+// Inverse: the plan date Athena is expected to reach a given book-mile.
 function expectedDateForMile(mile) {
-  const wps = window.PCT_WAYPOINTS;
-  if (mile <= 0) return parseDate(wps[0].date);
-  if (mile >= BOOK_TRAIL_MILES) return parseDate(wps[wps.length-1].date);
-  for (let i = 1; i < wps.length; i++) {
-    if (mile <= wps[i].mile) {
-      const a = wps[i-1], b = wps[i];
-      const t = (mile - a.mile) / (b.mile - a.mile);
-      const dayA = parseDate(a.date), dayB = parseDate(b.date);
-      const ms = dayA.getTime() + t * (dayB.getTime() - dayA.getTime());
-      return new Date(ms);
-    }
-  }
-  return null;
+  if (mile <= PLAN.startMile) return PLAN.startDate;
+  if (mile >= BOOK_TRAIL_MILES) return PLAN.finishDate;
+  const dayFloat = (bookHrsAtMile(mile) - PLAN_START_HRS) / PLAN_HRS_PER_DAY;  // end-of-day-N => N
+  return new Date(PLAN.startDate.getTime() + (dayFloat - 1) * 86400000);
+}
+
+// Plan day-number + date for a waypoint mile; null if it's behind the rebaseline
+// start (those SoCal points are already behind Athena).
+function planForMile(mile) {
+  if (mile < PLAN.startMile - 0.2) return null;
+  const date = expectedDateForMile(mile);
+  return { day: dayDiff(date, PLAN.startDate) + 1, date };
 }
 
 // ---------- progress store ----------
@@ -144,6 +188,7 @@ function setupMap() {
 
   layers.trail = L.layerGroup().addTo(map);
   layers.covered = L.layerGroup().addTo(map);
+  layers.dayends = L.layerGroup().addTo(map);
   layers.weekends = L.layerGroup().addTo(map);
   layers.waypoints = L.layerGroup().addTo(map);
   layers.water = L.layerGroup();
@@ -154,20 +199,17 @@ function setupMap() {
 
 // ---------- daily schedule ----------
 const DOW_SHORT = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-const TOTAL_DAYS = 130;
 
 function buildDailySchedule() {
-  const start = parseDate('2026-05-13');
   const wps = window.PCT_WAYPOINTS;
   const EPS = 0.2; // miles tolerance for "at a waypoint"
   const rows = [];
-  let prevMile = 0;
-  for (let day = 1; day <= TOTAL_DAYS; day++) {
-    const date = new Date(start.getTime() + (day - 1) * 86400000);
-    const exp = expectedMileForDate(date);
+  let prevMile = PLAN.startMile;
+  for (let day = 1; day <= PLAN.days; day++) {
+    const date = new Date(PLAN.startDate.getTime() + (day - 1) * 86400000);
     const dow = date.getDay();
     const startMile = prevMile;
-    const endMile = exp.mile;
+    const endMile = day >= PLAN.days ? BOOK_TRAIL_MILES : mileAtBookHrs(hrsAtPlanDay(day));
 
     const startsAt = wps.find(w => Math.abs(w.mile - startMile) < EPS) || null;
     const endsAt   = wps.find(w => Math.abs(w.mile - endMile)   < EPS) || null;
@@ -183,6 +225,7 @@ function buildDailySchedule() {
     rows.push({
       day, date, dow,
       startMile, endMile,
+      miles: endMile - startMile,
       isWeekend: dow === 0 || dow === 6,
       startsAt, endsAt,
       isResupply: !!endsAt,
@@ -205,6 +248,7 @@ const COLOR = {
   airport: '#38bdf8',
   expected: '#a78bfa',
   actual: '#ef4444',
+  dayend: '#cdd5e3',
 };
 
 function drawTrail() {
@@ -259,13 +303,15 @@ function waypointIcon(wp, isPassed, isCurrent) {
 }
 
 function waypointPopup(wp) {
-  const exp = parseDate(wp.date);
-  const planDate = exp.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
+  const plan = planForMile(wp.mile);
+  const planCell = plan
+    ? `Day ${plan.day} of ${PLAN.days} (${plan.date.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})})`
+    : 'behind Athena (pre-Vincent Gap)';
 
   let html = `<h3>${escapeHtml(wp.name)}</h3>
     <dl class="kv">
       <dt>Mile</dt><dd>${wp.mile.toFixed(1)}</dd>
-      <dt>Plan day</dt><dd>${wp.day} (${planDate})</dd>
+      <dt>Plan day</dt><dd>${planCell}</dd>
       <dt>Road</dt><dd>${escapeHtml(wp.road)}</dd>
       <dt>Off-trail</dt><dd>${escapeHtml(wp.offTrail)}</dd>
       <dt>Airport</dt><dd>${wp.airport}</dd>
@@ -384,6 +430,41 @@ function drawAirports() {
   }
 }
 
+// A small dot at the end of every plan day, carrying the date. Weekend days get
+// the bigger pill from drawWeekends() on top; this layer covers all plan days so
+// you can read the daily progression when zoomed into a trail section.
+function drawDayEnds() {
+  layers.dayends.clearLayers();
+  const schedule = buildDailySchedule();
+  const last = lastReported();
+  const passedMile = last ? last.mile : -1;
+  for (const r of schedule) {
+    const mile = r.endMile;
+    if (mile == null || mile <= 0 || mile >= BOOK_TRAIL_MILES) continue;
+    const [lat, lon] = posAtBookMile(mile);
+    const isPassed = mile <= passedMile;
+    const dowLabel = DOW_SHORT[r.dow];
+    const dateLabel = r.date.toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+    const dot = L.circleMarker([lat, lon], {
+      radius: 3.5,
+      color: '#4b5468',
+      weight: 1,
+      fillColor: isPassed ? '#7d8499' : COLOR.dayend,
+      fillOpacity: isPassed ? 0.5 : 0.95,
+    });
+    dot.bindTooltip(`Day ${r.day} · ${dowLabel} ${dateLabel}`, { direction: 'top', offset: [0, -2] });
+    dot.bindPopup(`<h3>Day ${r.day} of ${PLAN.days}</h3>
+      <dl class="kv">
+        <dt>Date</dt><dd>${r.date.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'long'})}</dd>
+        <dt>Day starts</dt><dd>mi ${r.startMile.toFixed(1)}</dd>
+        <dt>Day ends</dt><dd>mi ${mile.toFixed(1)}</dd>
+        <dt>Miles today</dt><dd>${r.miles.toFixed(1)} mi</dd>
+        ${r.closestRoad ? `<dt>Next road</dt><dd>${escapeHtml(r.closestRoad.name)} (mi ${r.closestRoad.mile})</dd>` : ''}
+      </dl>`);
+    dot.addTo(layers.dayends);
+  }
+}
+
 function drawWeekends() {
   layers.weekends.clearLayers();
   const schedule = buildDailySchedule();
@@ -412,7 +493,7 @@ function drawWeekends() {
     const m = L.marker([lat, lon], { icon, zIndexOffset: 100 });
     m.bindPopup(`<h3>${dowLabel} ${r.date.toLocaleDateString('en-GB',{day:'numeric',month:'long'})}</h3>
       <dl class="kv">
-        <dt>Plan day</dt><dd>${r.day} of 130</dd>
+        <dt>Plan day</dt><dd>${r.day} of ${PLAN.days}</dd>
         <dt>Expected mile</dt><dd>${mile.toFixed(1)}</dd>
         <dt>Next road</dt><dd>${road ? escapeHtml(road.name) + ' (mi ' + road.mile + ')' : '—'}</dd>
         <dt>Airport</dt><dd>${road ? road.airport + ' · ' + escapeHtml(road.drive) : '—'}</dd>
@@ -435,13 +516,13 @@ function drawExpected() {
   layers.expected.clearLayers();
   const today = todayMidnight();
   const exp = expectedMileForDate(today);
-  if (exp.mile <= 0 || exp.mile >= BOOK_TRAIL_MILES) return;
+  if (exp.day < 1 || exp.mile >= BOOK_TRAIL_MILES) return;
   const [lat, lon] = posAtBookMile(exp.mile);
   const m = L.marker([lat, lon], { icon: ringedDotIcon(COLOR.expected, 'exp-icon') });
   m.bindPopup(`<h3>Expected position today</h3>
     <dl class="kv">
       <dt>Date</dt><dd>${today.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})}</dd>
-      <dt>Plan day</dt><dd>${exp.day} of 130</dd>
+      <dt>Plan day</dt><dd>${exp.day} of ${PLAN.days}</dd>
       <dt>Mile</dt><dd>${exp.mile.toFixed(1)}</dd>
     </dl>`);
   m.addTo(layers.expected);
@@ -482,14 +563,13 @@ function renderTodayCard() {
 
   let html = '';
   if (exp.day < 1) {
-    const start = parseDate('2026-05-13');
-    const daysToGo = dayDiff(start, today);
-    html += `<div class="big">Trail starts in ${daysToGo} day${daysToGo===1?'':'s'}</div>
-             <div class="muted">${start.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})} — Southern Terminus</div>`;
+    const daysToGo = dayDiff(PLAN.startDate, today);
+    html += `<div class="big">Restart in ${daysToGo} day${daysToGo===1?'':'s'}</div>
+             <div class="muted">${PLAN.startDate.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'})} — Vincent Gap (mile ${PLAN.startMile.toFixed(1)})</div>`;
   } else if (exp.mile >= BOOK_TRAIL_MILES) {
     html += `<div class="big">Trail complete by plan</div>`;
   } else {
-    html += `<div class="big">Day ${exp.day} of 130 · mile ${exp.mile.toFixed(1)}</div>`;
+    html += `<div class="big">Day ${exp.day} of ${PLAN.days} · mile ${exp.mile.toFixed(1)}</div>`;
     if (exp.waypoint) html += `<div class="muted">Heading toward ${exp.waypoint.name} (mile ${exp.waypoint.mile})</div>`;
   }
 
@@ -541,10 +621,12 @@ function renderWaypointList() {
     .filter(w => !search || w.name.toLowerCase().includes(search) || w.airport.toLowerCase().includes(search))
     .map(wp => {
       const isPassed = wp.mile <= passedMile;
-      const isCurrent = !isPassed && wp.mile > passedMile && (exp.waypoint && wp.day === exp.waypoint.day);
-      const dateLabel = parseDate(wp.date).toLocaleDateString('en-GB', { day:'numeric', month:'short' });
+      const isCurrent = !isPassed && wp.mile > passedMile && (exp.waypoint && wp.mile === exp.waypoint.mile);
+      const plan = planForMile(wp.mile);
+      const dayLabel = plan ? `D${plan.day}` : '—';
+      const dateLabel = plan ? plan.date.toLocaleDateString('en-GB', { day:'numeric', month:'short' }) : 'done';
       return `<li class="${isPassed?'passed':''} ${isCurrent?'current':''}" data-mile="${wp.mile}">
-        <span class="day">D${wp.day}</span>
+        <span class="day">${dayLabel}</span>
         <span class="name">${wp.name}</span>
         <span class="meta">${dateLabel} · ${wp.airport}</span>
       </li>`;
@@ -690,19 +772,21 @@ function render() {
   toggleLayer(layers.trail,     chk('#f-trail'));
   toggleLayer(layers.covered,   chk('#f-progress-line'));
   toggleLayer(layers.waypoints, chk('#f-waypoints'));
+  toggleLayer(layers.dayends,   chk('#f-dayends'));
   toggleLayer(layers.weekends,  chk('#f-weekends'));
   toggleLayer(layers.airports,  chk('#f-airports'));
   toggleLayer(layers.expected,  chk('#f-expected'));
   toggleLayer(layers.actual,    chk('#f-actual'));
 
-  // Water layer: lazy-load on first show; default OFF
-  const wantWater = chk('#f-water', false);
+  // Water layer: lazy-load on first show; default ON
+  const wantWater = chk('#f-water', true);
   toggleLayer(layers.water, wantWater);
   if (wantWater && !waterState.loaded && !waterState.loading) {
     ensureWaterLoaded();
   }
 
   drawCovered();
+  drawDayEnds();
   drawWeekends();
   drawWaypoints();
   drawExpected();
@@ -753,6 +837,7 @@ function wireMobileDrawer() {
     sidebar.classList.contains('open') ? close() : open();
   });
   backdrop.addEventListener('click', close);
+  $('#sidebar-close')?.addEventListener('click', close);
   $('#wp-list')?.addEventListener('click', (e) => {
     if (e.target.closest('li[data-mile]') && sidebar.classList.contains('open')) close();
   });

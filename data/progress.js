@@ -8,6 +8,5 @@
 //   - SW is network-first on this file so a push to main lands on next refresh.
 
 window.PCT_PROGRESS = [
-  // Example (delete or replace when first real update arrives):
-  // { date: '2026-05-13', mile: 10.0, loc: 'Cleef campsite' },
+  { date: '2026-06-06', mile: 379.6, loc: 'Vincent Gap — rebaseline restart point (resuming NOBO 7 Jun)' },
 ];
