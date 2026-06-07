@@ -1,9 +1,9 @@
 # Athena's PCT 2026 — itinerary & tracker
 
 > **Rebaselined 6 Jun 2026.** The live tracker now runs a **terrain-weighted plan
-> from Athena's Vincent Gap restart (mile 379.6, leaving 7 Jun) to a 10 Sep
+> from Athena's Vincent Gap restart (mile 379.6, leaving 7 Jun) to a 15 Sep
 > finish.** Daily mileage is paced by Yogi's per-segment *hours* (`data/book-pace.js`),
-> so it flexes ~20–27 mi/day with elevation and terrain instead of an even split.
+> so it flexes ~19–26 mi/day with elevation and terrain instead of an even split.
 > The original 13 May / 130-day linear tables below are kept for reference but are
 > **superseded** — trust the live site for current dates.
 
@@ -12,13 +12,13 @@
 | | |
 |---|---|
 | Restart | 7 Jun 2026 — **Vincent Gap** (mile 379.6), having reached it by 6 Jun |
-| End | Northern Terminus, Manning Park BC — target **10 Sep 2026** |
+| End | Northern Terminus, Manning Park BC — target **15 Sep 2026** |
 | Plus | 2 travel days back to San Francisco |
 | Trail length | 2,655.2 mi (1,043 book-hours remaining from Vincent Gap) |
 | Plan basis | Yogi's *Hiking the Pacific Crest Trail* per-segment hours, terrain-weighted |
-| Pace budget | ~10.9 hiking-hours/day over 96 days (Yogi's ~110-day intensity) |
-| Daily mileage | flexes **≈20–27 mi/day** — fewer in the Sierra/WA, more in Oregon |
-| Expected finish | Day 96 = **10 Sep 2026** |
+| Pace budget | ~10.3 hiking-hours/day over 101 days (between Yogi's 110- and 120-day pace) |
+| Daily mileage | flexes **≈19–26 mi/day** — fewer in the Sierra/WA, more in Oregon |
+| Expected finish | Day 101 = **15 Sep 2026** |
 | You | Based in Chicago — flying out from ORD/MDW |
 
 ## Original parameters (13 May start — superseded, kept for reference)

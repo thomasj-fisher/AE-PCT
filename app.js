@@ -9,7 +9,7 @@
 //   - Position interpolation is proportional between book-mile and GPX cumulative
 //     mile (the two diverge by ~10%); drift up to a couple miles mid-trail.
 //   - Plan is rebaselined to Athena's Vincent Gap restart (mile 379.6, 7 Jun
-//     2026) with a 10 Sep 2026 finish, and paced by Yogi's per-segment hours
+//     2026) with a 15 Sep 2026 finish, and paced by Yogi's per-segment hours
 //     (data/book-pace.js) so daily mileage flexes with terrain. See PLAN below.
 //   - Service worker discipline lives in sw.js — bump its CACHE constant if you
 //     change any file in the app shell.
@@ -94,7 +94,7 @@ function posAtBookMile(bookMile) {
 // flexes with elevation/terrain. Rebaselined to Athena's restart at Vincent Gap.
 const PLAN = (() => {
   const startDate  = parseDate('2026-06-07');      // Day 1 — leaves Vincent Gap
-  const finishDate = parseDate('2026-09-10');      // target Northern Terminus
+  const finishDate = parseDate('2026-09-15');      // target Northern Terminus
   const startMile  = 379.6;                        // Vincent Gap (book mile)
   const days = dayDiff(finishDate, startDate) + 1; // inclusive hiking days
   return { startDate, finishDate, startMile, days };
